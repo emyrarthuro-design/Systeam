@@ -187,12 +187,12 @@ function MemberAccess() {
   </form>;
 }
 
-export default function RutaCeroLearning() {
+export default function RutaCeroLearning({ initialView = 'route' }: { initialView?: 'route' | 'review' }) {
   const [searchParams] = useSearchParams();
   const linkedLesson = lessons.find(lesson => lesson.id === searchParams.get('clase'));
   const [access, setAccess] = useState<Access | null>(null);
   const [week, setWeek] = useState(linkedLesson?.week ?? 1);
-  const [view, setView] = useState<'route' | 'review'>('route');
+  const [view, setView] = useState<'route' | 'review'>(initialView);
   const [reviews, setReviews] = useState<ReviewPage>({ progress: [], nextCursor: null });
   const [filter, setFilter] = useState('');
   const [error, setError] = useState('');
@@ -220,8 +220,13 @@ export default function RutaCeroLearning() {
   }, []);
   useEffect(() => { if (access?.reviewer && view === 'review') void loadReviews(); }, [access?.reviewer, view]);
 
+  if (access && initialView === 'review' && !access.reviewer) return <div className="mx-auto max-w-5xl px-4 py-10">
+    <p role="alert">Este apartado requiere acceso de profesor o administrador de Ruta Cero.</p>
+    <Link className="mt-4 inline-block text-sys-accent underline" to="/">Volver a Mi ruta</Link>
+  </div>;
+
   if (!access) return <div className="mx-auto max-w-5xl px-4 py-10">
-    <h1 className="text-2xl font-bold">Mi ruta</h1>
+    <h1 className="text-2xl font-bold">{initialView === 'review' ? 'Tareas del grupo' : 'Mi ruta'}</h1>
     <p className="mt-3 text-sys-text-sec" role={error ? 'alert' : 'status'}>{error || 'Cargando tu ruta…'}</p>
     {error && <Link className="mt-4 inline-block text-sys-accent underline" to="/crear-cuenta">Activar mi inscripción</Link>}
   </div>;
@@ -231,7 +236,7 @@ export default function RutaCeroLearning() {
   const reviewItems = reviews.progress.filter(item => item.studentEmail.toLowerCase().includes(filter.toLowerCase().trim()));
   return <div className="mx-auto max-w-6xl px-4 py-8 sm:px-8">
     <p className="text-xs font-bold uppercase tracking-widest text-sys-accent">Programa de seis semanas</p>
-    <h1 className="mb-2 mt-2 text-4xl font-bold">{view === 'route' ? 'Mi ruta' : 'Entregas y revisiones'}</h1>
+    <h1 className="mb-2 mt-2 text-4xl font-bold">{view === 'route' ? 'Mi ruta' : 'Tareas del grupo'}</h1>
     <p className="mb-5 text-sys-text-sec">{view === 'route' ? 'Registra lo que construyes en clase y entrega tus avances.' : 'Revisa los avances del grupo y devuelve comentarios a cada estudiante.'}</p>
     {access.pendingAdmin && <p className="mb-5 rounded-xl border border-sys-border p-4">
       Tienes una invitación de administración pendiente de verificar tu correo. <Link className="text-sys-accent underline" to="/crear-cuenta">Verificar y activar permisos</Link>
