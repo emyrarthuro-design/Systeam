@@ -61,8 +61,11 @@ export function registerRutaCeroRoutes(app: Express, deps: Deps) {
     const userSnap = await firestore.collection('users').doc(decoded.uid).get();
     if (!userSnap.exists) throw new Error('AUTH');
     const email = (decoded.email || '').trim().toLowerCase();
-    const adminUser = decoded.email_verified === true && deps.isAdminEmail(email);
-    return { uid: decoded.uid, email, emailVerified: decoded.email_verified === true, adminUser, firestore };
+    const grant = (await firestore.collection('rutaCeroAdmins').doc(decoded.uid).get()).data();
+    const delegatedAdmin = grant?.active === true && grant.email === email;
+    const adminUser = decoded.email_verified === true && (deps.isAdminEmail(email) || delegatedAdmin);
+    return { uid: decoded.uid, email, emailVerified: decoded.email_verified === true, adminUser,
+      pendingAdmin: delegatedAdmin && decoded.email_verified !== true, firestore };
   }
 
   async function eligible(req: Request) {
@@ -74,7 +77,7 @@ export function registerRutaCeroRoutes(app: Express, deps: Deps) {
     return identity;
   }
 
-  registerLearningRoutes(app, { caller, eligible, getFirebaseAdmin: deps.getFirebaseAdmin });
+  registerLearningRoutes(app, { caller, eligible, getFirebaseAdmin: deps.getFirebaseAdmin, isAdminEmail: deps.isAdminEmail });
 
   // Private academic data is exposed only by authenticated, access-controlled endpoints.
   app.get('/api/ruta-cero/state', async (req, res) => {

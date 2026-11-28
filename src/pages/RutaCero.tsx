@@ -93,7 +93,8 @@ async function api(path: string, options: RequestInit = {}) {
 }
 
 export default function RutaCero() {
-  const { user, isAdmin, profile } = useAuth();
+  const { user, profile } = useAuth();
+  const [isAdmin, setIsAdmin] = useState(false);
   const [agentId, setAgentId] = useState<AgentId>('cerebro-mercado');
   const [contentMode, setContentMode] = useState<ContentMode>('pilares');
   const [loading, setLoading] = useState(true);
@@ -127,6 +128,7 @@ export default function RutaCero() {
     api('state?' + query.toString()).then(data => {
       if (!active) return;
       setAllowed(true);
+      setIsAdmin(data.isAdmin === true);
       setWorkbook(data.workbook || {});
       setSavedWorkbook(data.workbook || {});
       setOffers(data.offers || {});
@@ -134,6 +136,7 @@ export default function RutaCero() {
     }).catch((e: Error) => {
       if (!active) return;
       setAllowed(false);
+      setIsAdmin(false);
       setError(e.message);
     }).finally(() => {
       if (active) setLoading(false);

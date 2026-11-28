@@ -6,7 +6,7 @@ import { DELIVERABLE_EXTENSIONS, lessons, MAX_DELIVERABLE_BYTES } from '../rutaC
 type Status = 'started' | 'submitted' | 'changes' | 'approved';
 type Work = { id: string; lessonId: string; studentEmail: string; status: Status; version: number; submittedAt?: string;
   link?: string; file?: { name: string }; feedback?: string };
-type Access = { student: boolean; reviewer: boolean; admin: boolean; filesEnabled: boolean; progress: Work[] };
+type Access = { student: boolean; reviewer: boolean; admin: boolean; pendingAdmin?: boolean; filesEnabled: boolean; progress: Work[] };
 type ReviewPage = { progress: Work[]; nextCursor: string | null };
 const statusLabels = { started: 'En curso', submitted: 'Entregado', changes: 'Ajustes solicitados', approved: 'Aprobado' };
 const panel = 'rounded-2xl border border-sys-border bg-sys-card p-5';
@@ -142,8 +142,10 @@ function ReviewCard({ item, refresh }: { item: Work; refresh: () => Promise<void
   </article>;
 }
 
-function TeacherAccess() {
+function MemberAccess() {
   const [email, setEmail] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [role, setRole] = useState('student');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -154,18 +156,30 @@ function TeacherAccess() {
     setNotice('');
     setError('');
     try {
-      await request('/teachers', put({ email, active: action !== 'remove' }));
-      setNotice(action === 'remove' ? 'Acceso de profesor retirado.' : 'Acceso de profesor habilitado.');
+      const response = await request('/members', put({ email, fullName, role, active: action !== 'remove' }));
+      const result = await response.json();
+      setNotice(action === 'remove' ? 'Acceso a Ruta Cero retirado.' :
+        result.created ? 'Cuenta agregada. La persona debe definir su contraseña desde Iniciar sesión → ¿Olvidaste tu contraseña? Si tendrá permisos de administración o revisión, también debe verificar su correo desde Crear cuenta.' :
+        result.emailVerified ? 'Acceso actualizado. La persona puede volver a entrar al portal.' :
+        'Acceso actualizado. Para habilitar administración o revisión, la persona debe verificar su correo desde Crear cuenta.');
       setEmail('');
+      setFullName('');
     } catch (error) { setError(message(error)); } finally { setBusy(false); }
   }
   return <form onSubmit={event => void submit(event)} className={panel}>
-    <h2 className="font-bold">Acceso de profesores</h2>
-    <p className="mt-1 text-sm text-sys-text-sec">Habilita el correo verificado que el profesor usa en Systeam. Podrá revisar todas las entregas de Ruta Cero.</p>
+    <h2 className="font-bold">Administrar personas</h2>
+    <p className="mt-1 text-sm text-sys-text-sec">Agrega una persona o actualiza su acceso. Los profesores revisan todas las entregas. Los administradores también gestionan personas y publican clases.</p>
     <div className="mt-3 flex flex-wrap gap-2">
-      <input type="email" aria-label="Correo del profesor" required value={email} onChange={event => setEmail(event.target.value)}
-        placeholder="profesor@correo.com" className="input-geometric min-w-56 flex-1" />
-      <button className="btn-geometric-primary" value="add" disabled={busy}>Habilitar</button>
+      <input aria-label="Nombre de la persona" maxLength={120} value={fullName} onChange={event => setFullName(event.target.value)}
+        placeholder="Nombre (opcional)" className="input-geometric min-w-48 flex-1" disabled={busy} />
+      <input type="email" aria-label="Correo de la persona" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)}
+        placeholder="persona@correo.com" className="input-geometric min-w-56 flex-1" disabled={busy} />
+      <select aria-label="Tipo de acceso" value={role} onChange={event => setRole(event.target.value)} className="input-geometric" disabled={busy}>
+        <option value="student">Estudiante</option>
+        <option value="teacher">Profesor</option>
+        <option value="admin">Administrador</option>
+      </select>
+      <button className="btn-geometric-primary" value="add" disabled={busy}>Agregar o actualizar acceso</button>
       <button className={button} value="remove" disabled={busy}>Retirar acceso</button>
     </div>
     {notice && <p role="status" className="mt-2 text-sm text-sys-success">{notice}</p>}
@@ -219,9 +233,12 @@ export default function RutaCeroLearning() {
     <p className="text-xs font-bold uppercase tracking-widest text-sys-accent">Programa de seis semanas</p>
     <h1 className="mb-2 mt-2 text-4xl font-bold">{view === 'route' ? 'Mi ruta' : 'Entregas y revisiones'}</h1>
     <p className="mb-5 text-sys-text-sec">{view === 'route' ? 'Registra lo que construyes en clase y entrega tus avances.' : 'Revisa los avances del grupo y devuelve comentarios a cada estudiante.'}</p>
+    {access.pendingAdmin && <p className="mb-5 rounded-xl border border-sys-border p-4">
+      Tienes una invitación de administración pendiente de verificar tu correo. <Link className="text-sys-accent underline" to="/crear-cuenta">Verificar y activar permisos</Link>
+    </p>}
     {access.student && access.reviewer && <div className="mb-5 flex gap-2">
       <button className={button} aria-pressed={view === 'route'} onClick={() => setView('route')}>Mi ruta</button>
-      <button className={button} aria-pressed={view === 'review'} onClick={() => setView('review')}>Panel de profesores</button>
+      <button className={button} aria-pressed={view === 'review'} onClick={() => setView('review')}>{access.admin ? 'Administración' : 'Panel de profesores'}</button>
     </div>}
     {view === 'route' && access.student && <>
       <div className={panel}>
@@ -241,7 +258,7 @@ export default function RutaCeroLearning() {
       </div>
     </>}
     {view === 'review' && access.reviewer && <div className="grid gap-4">
-      {access.admin && <TeacherAccess />}
+      {access.admin && <MemberAccess />}
       <label className="grid max-w-md gap-1 text-sm">Buscar estudiante por correo
         <input className="input-geometric" value={filter} onChange={event => setFilter(event.target.value)} />
       </label>

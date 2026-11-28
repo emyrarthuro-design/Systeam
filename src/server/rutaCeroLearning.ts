@@ -3,11 +3,12 @@ import { pipeline } from 'node:stream/promises';
 import express, { type Express, type Request, type RequestHandler, type Response } from 'express';
 import { FieldPath, FieldValue, type Firestore, type Timestamp } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
+import type { UserRecord } from 'firebase-admin/auth';
 import type admin from 'firebase-admin';
 import rateLimit from 'express-rate-limit';
 import { DELIVERABLE_EXTENSIONS, lessons, MAX_DELIVERABLE_BYTES } from '../rutaCeroCurriculum';
 
-type Identity = { uid: string; email: string; emailVerified: boolean; adminUser: boolean; firestore: Firestore };
+type Identity = { uid: string; email: string; emailVerified: boolean; adminUser: boolean; pendingAdmin?: boolean; firestore: Firestore };
 type Attachment = { name: string; objectName: string; size: number };
 type ClassWork = {
   uid: string; lessonId: string; studentEmail: string; status: 'started' | 'submitted' | 'approved' | 'changes';
@@ -85,6 +86,7 @@ export function registerLearningRoutes(app: Express, deps: {
   caller: (req: Request) => Promise<Identity>;
   eligible: (req: Request) => Promise<Identity>;
   getFirebaseAdmin: () => admin.app.App;
+  isAdminEmail: (email: string) => boolean;
 }) {
   app.use(path, (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
   function bucket() {
@@ -139,7 +141,8 @@ export function registerLearningRoutes(app: Express, deps: {
     const student = await canStudy(identity);
     if (!student && !reviewer) throw new Error('ACCESS');
     const own = student ? await identity.firestore.collection(work).where('uid', '==', identity.uid).get() : null;
-    res.json({ student, reviewer, admin: identity.adminUser, filesEnabled: Boolean(process.env.RUTA_CERO_DELIVERABLES_BUCKET),
+    res.json({ student, reviewer, admin: identity.adminUser, pendingAdmin: identity.pendingAdmin === true,
+      filesEnabled: Boolean(process.env.RUTA_CERO_DELIVERABLES_BUCKET),
       progress: own?.docs.map(doc => serialize(doc.id, doc.data() as ClassWork)) || [] });
   }));
 
@@ -268,5 +271,51 @@ export function registerLearningRoutes(app: Express, deps: {
       email, active: req.body.active, updatedBy: identity.uid, updatedAt: FieldValue.serverTimestamp()
     });
     res.json({ ok: true });
+  }));
+
+  app.put(path + '/members', route(async (req, res) => {
+    const identity = await deps.caller(req);
+    if (!identity.adminUser) throw new Error('ACCESS');
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const { role, active, fullName } = req.body || {};
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.length > 254 ||
+      !['student', 'teacher', 'admin'].includes(role) || typeof active !== 'boolean' ||
+      (fullName !== undefined && (typeof fullName !== 'string' || fullName.length > 120))) {
+      throw new LearningError(400, 'Revisa el correo, el nombre y el tipo de acceso.');
+    }
+    if (deps.isAdminEmail(email) || email === identity.email) {
+      throw new LearningError(403, 'Usa otra cuenta para esta operación. La cuenta principal y tu propio acceso están protegidos.');
+    }
+    const sdk = deps.getFirebaseAdmin();
+    let target: UserRecord;
+    let created = false;
+    try { target = await sdk.auth().getUserByEmail(email); }
+    catch (error) {
+      if ((error as { code?: string }).code !== 'auth/user-not-found') throw error;
+      if (!active) throw new LearningError(404, 'No existe una cuenta con ese correo.');
+      try {
+        target = await sdk.auth().createUser({ email, ...(fullName?.trim() && { displayName: fullName.trim() }) });
+        created = true;
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'auth/email-already-exists') throw error;
+        target = await sdk.auth().getUserByEmail(email);
+      }
+    }
+    if (target.disabled && active) throw new LearningError(400, 'Esta cuenta está deshabilitada. Revisa su estado antes de activarla.');
+    const profile = identity.firestore.collection('users').doc(target.uid);
+    await identity.firestore.runTransaction(async tx => {
+      const current = await tx.get(profile);
+      if (!current.exists) {
+        tx.create(profile, { uid: target.uid, email, fullName: fullName?.trim() || target.displayName || 'Estudiante',
+          country: 'No especificado', role: 'student', createdAt: new Date().toISOString(), diagnosticStatus: 'not_started' });
+      }
+      const audit = { email, updatedBy: identity.uid, updatedAt: FieldValue.serverTimestamp() };
+      tx.set(identity.firestore.collection('rutaCeroAdmins').doc(target.uid), { ...audit, active: active && role === 'admin' });
+      tx.set(identity.firestore.collection(teachers).doc(target.uid), { ...audit, active: active && role === 'teacher' });
+      tx.set(identity.firestore.collection('rutaCeroEnrollments').doc(target.uid), {
+        ...audit, uid: target.uid, active, source: 'admin', program: 'ruta-cero'
+      }, { merge: true });
+    });
+    res.json({ ok: true, created, emailVerified: target.emailVerified });
   }));
 }

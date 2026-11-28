@@ -64,6 +64,7 @@ function buildStore() {
     const writes: Array<() => Promise<void>> = [];
     await action({
       get: (ref: any) => ref.get(),
+      set: (ref: any, data: RecordData, options?: { merge?: boolean }) => { writes.push(() => ref.set(data, options)); },
       create: (ref: any, data: RecordData) => { writes.push(() => ref.set(data)); }
     });
     for (const write of writes) await write();
@@ -79,8 +80,13 @@ test('Ruta Cero API protege acceso, Workbook, chat y activación por cuenta', as
     admin: { uid: 'admin', email: 'verified-admin@example.test', email_verified: true },
     unverified: { uid: 'unverified', email: 'verified-admin@example.test', email_verified: false },
     pending: { uid: 'pending', email: 'pending@example.test', email_verified: false },
-    verifiedPending: { uid: 'pending', email: 'pending@example.test', email_verified: true }
+    verifiedPending: { uid: 'pending', email: 'pending@example.test', email_verified: true },
+    verifiedBeta: { uid: 'beta', email: 'beta@example.test', email_verified: true }
   };
+  const authUsers = new Map([
+    ['beta', { uid: 'beta', email: 'beta@example.test', emailVerified: true, disabled: false }],
+    ['admin', { uid: 'admin', email: 'verified-admin@example.test', emailVerified: true, disabled: false }]
+  ]);
   const aiCalls: unknown[] = [];
   let registrationStatus = 200;
   let registrationContacts: unknown[] = [];
@@ -93,6 +99,18 @@ test('Ruta Cero API protege acceso, Workbook, chat y activación por cuenta', as
         verifyIdToken: async (token: string) => {
           if (!logins[token]) throw new Error('Invalid token');
           return logins[token];
+        },
+        getUserByEmail: async (email: string) => {
+          const target = [...authUsers.values()].find(user => user.email === email);
+          if (target) return target;
+          throw Object.assign(new Error('Not found'), { code: 'auth/user-not-found' });
+        },
+        createUser: async (input: { email: string; displayName?: string }) => {
+          const uid = 'created-' + authUsers.size;
+          const record = { uid, email: input.email, emailVerified: false, disabled: false };
+          authUsers.set(uid, record);
+          logins[uid] = { uid, email: input.email, email_verified: false };
+          return record;
         },
         getUser: async (uid: string) => {
           const registered: Record<string, string> = {
@@ -143,6 +161,32 @@ test('Ruta Cero API protege acceso, Workbook, chat y activación por cuenta', as
   await t.test('sin sesión devuelve 401', async () => {
     const result = await call('state');
     assert.equal(result.status, 401);
+  });
+  await t.test('administración delegada exige correo verificado, protege roles y permite administrar personas', async () => {
+    const path = 'learning/members';
+    const grant = { email: 'beta@example.test', role: 'admin', active: true };
+    assert.equal((await call(path, 'alpha', grant, 'PUT')).status, 403);
+    assert.equal((await call(path, 'unverified', grant, 'PUT')).status, 403);
+    assert.equal((await call(path, 'admin', { ...grant, email: 'verified-admin@example.test' }, 'PUT')).status, 403);
+    assert.equal((await call(path, 'admin', { ...grant, role: 'invalid' }, 'PUT')).status, 400);
+    assert.equal((await call(path, 'admin', grant, 'PUT')).status, 200);
+    assert.equal((await call('state', 'verifiedBeta')).payload.isAdmin, true);
+    assert.equal((await call('state', 'beta')).payload.isAdmin, false);
+    store.records.get('rutaCeroAdmins/beta')!.email = 'other@example.test';
+    assert.equal((await call('state', 'verifiedBeta')).payload.isAdmin, false);
+    store.records.get('rutaCeroAdmins/beta')!.email = 'beta@example.test';
+    const created = await call(path, 'verifiedBeta', { email: 'new@example.test', fullName: 'Nueva persona', role: 'admin', active: true }, 'PUT');
+    assert.equal(created.status, 200);
+    assert.equal(created.payload.created, true);
+    const target = [...authUsers.values()].find(user => user.email === 'new@example.test')!;
+    assert.equal(store.records.get('users/' + target.uid)?.role, 'student');
+    assert.equal(store.records.get('rutaCeroEnrollments/' + target.uid)?.source, 'admin');
+    assert.equal((await call('state', target.uid)).payload.isAdmin, false);
+    logins[target.uid].email_verified = true;
+    assert.equal((await call('state', target.uid)).payload.isAdmin, true);
+    assert.equal((await call('registration/activate', target.uid, {})).status, 200);
+    assert.equal((await call(path, 'admin', { ...grant, active: false }, 'PUT')).status, 200);
+    assert.equal((await call('state', 'verifiedBeta')).status, 403);
   });
   await t.test('registro exige correo verificado y etiqueta, conserva el perfil y respeta una baja administrativa', async () => {
     const oldToken = process.env.RUTA_CERO_GHL_TOKEN;

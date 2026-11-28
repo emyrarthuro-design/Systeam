@@ -72,23 +72,29 @@ export function registerRutaCeroRegistration(app: Express, deps: RegistrationDep
       if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.length > 120)) {
         throw new RegistrationError(400, 'Ingresa tu nombre, de hasta 120 caracteres.');
       }
-      const { contactId, locationId } = await findApprovedContact(email, deps.registrationFetch);
       const db = deps.getFirestoreForApp ? deps.getFirestoreForApp(sdk, deps.databaseId) : getFirestore(sdk, deps.databaseId);
       const profile = db.collection('users').doc(identity.uid);
       const enrollment = db.collection('rutaCeroEnrollments').doc(identity.uid);
+      const invitation = (await enrollment.get()).data();
+      const invited = invitation?.active === true && invitation.source === 'admin' && invitation.email === email;
+      const approval = invited ? undefined : await findApprovedContact(email, deps.registrationFetch);
       await db.runTransaction(async tx => {
         const [profileSnapshot, enrollmentSnapshot] = await Promise.all([tx.get(profile), tx.get(enrollment)]);
         const existing = enrollmentSnapshot.data();
         if (enrollmentSnapshot.exists && existing?.active !== true) {
           throw new RegistrationError(403, 'El equipo debe revisar la activación de tu cuenta. Contacta a Ruta Cero.');
         }
+        if (!approval && (existing?.source !== 'admin' || existing?.email !== email)) {
+          throw new RegistrationError(403, 'Tu invitación cambió. Vuelve a comprobar tu acceso.');
+        }
         if (!profileSnapshot.exists) {
           tx.create(profile, { uid: identity.uid, email, fullName: name?.trim() || identity.name || 'Estudiante',
             country: 'No especificado', role: 'student', createdAt: new Date().toISOString(), diagnosticStatus: 'not_started' });
         }
         if (!enrollmentSnapshot.exists) {
+          if (!approval) throw new RegistrationError(403, 'Tu invitación cambió. Vuelve a comprobar tu acceso.');
           tx.create(enrollment, { uid: identity.uid, email, active: true, program: 'ruta-cero',
-            source: 'gohighlevel', contactId, locationId, validatedTag: RUTA_CERO_GHL_TAG,
+            source: 'gohighlevel', ...approval, validatedTag: RUTA_CERO_GHL_TAG,
             createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
         }
       });
