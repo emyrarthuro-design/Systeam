@@ -9,7 +9,7 @@ import { useAuth } from '../components/AuthProvider';
 import RutaCeroOfferEditor from '../components/RutaCeroOfferEditor';
 
 type Message = { role: 'user' | 'assistant'; content: string };
-type AgentId = 'cerebro-mercado' | 'contenido' | 'oferta';
+type AgentId = 'cerebro-mercado' | 'contenido' | 'oferta' | 'clase' | 'semilla' | 'objeciones' | 'testimonios' | 'expansion';
 type ContentMode = 'pilares' | 'publicaciones' | 'sistema90';
 type Workbook = {
   fortalezas?: string;
@@ -24,25 +24,31 @@ type Workbook = {
   ofertaLowTicket?: string;
   ofertaSiguienteNivel?: string;
   sistemaContenido90?: string;
+  guionClase?: string;
+  lanzamientoSemilla?: string;
+  practicaObjeciones?: string;
+  sistemaTestimonios?: string;
+  ecosistemaMarca?: string;
+  planExpansion?: string;
 };
 
 const agents = [
   {
     id: 'cerebro-mercado', name: 'Cerebro de Mercado',
     detail: 'Cruza tus fortalezas con oportunidades comerciales.',
-    week: 'Semana 1', available: true
+    week: 'Semana 1'
   },
   {
     id: 'contenido', name: 'Agente de Contenido',
     detail: 'Pilares, bio, publicaciones y un sistema de 90 días.',
-    week: 'Semanas 2 y 6', available: true
+    week: 'Semanas 2 y 6'
   },
-  { id: 'oferta', name: 'Constructor de Oferta', detail: 'Low Ticket validado y Siguiente Nivel.', week: 'Semana 3', available: true },
-  { id: 'clase', name: 'Diseñador de Clase', detail: 'Tu clase gratuita de venta.', week: 'Semana 4', available: false },
-  { id: 'semilla', name: 'Agente de Lanzamiento Semilla', detail: 'Captación y audios de lanzamiento.', week: 'Semana 4', available: false },
-  { id: 'objeciones', name: 'Práctica de Objeciones', detail: 'Ensaya conversaciones de venta.', week: 'Semana 5', available: false },
-  { id: 'testimonios', name: 'Sistema de Testimonios y Prueba Social', detail: 'Transforma resultados reales en evidencia.', week: 'Semana 6', available: false },
-  { id: 'expansion', name: 'Expansor de Oferta', detail: 'Alianzas, talleres y expansión.', week: 'Semana 6', available: false }
+  { id: 'oferta', name: 'Constructor de Oferta', detail: 'Low Ticket validado y Siguiente Nivel.', week: 'Semana 3' },
+  { id: 'clase', name: 'Diseñador de Clase', detail: 'Tu clase gratuita de venta.', week: 'Semana 4' },
+  { id: 'semilla', name: 'Agente de Lanzamiento Semilla', detail: 'Captación y audios de lanzamiento.', week: 'Semana 4' },
+  { id: 'objeciones', name: 'Práctica de Objeciones', detail: 'Ensaya conversaciones de venta.', week: 'Semana 5' },
+  { id: 'testimonios', name: 'Sistema de Testimonios y Prueba Social', detail: 'Transforma resultados reales en evidencia.', week: 'Semana 6' },
+  { id: 'expansion', name: 'Expansor de Oferta', detail: 'Alianzas, talleres y expansión.', week: 'Semana 6' }
 ] as const;
 
 const modes = [
@@ -52,6 +58,11 @@ const modes = [
 ] as const;
 
 const greetings: Record<string, string> = {
+  'clase': 'Hola, soy tu Diseñador de Clase. Comparte tu Avatar y tu Low Ticket. Vamos a preparar el gancho, el método, la prueba y el cierre de tu clase.',
+  'semilla': 'Hola, soy tu Agente de Lanzamiento Semilla. ¿Quieres preparar la captación o alguno de los tres audios? Comparte tu Avatar y tu Low Ticket.',
+  'objeciones': 'Hola, soy tu asistente de Práctica de Objeciones. Comparte tu oferta y practicaremos una objeción por turno, con comentarios para mejorar tu respuesta.',
+  'testimonios': 'Hola, soy tu asistente de Testimonios y Prueba Social. Cuéntame tu oferta y qué comentarios reales tienes. Prepararemos cómo pedir, recoger y usar los testimonios.',
+  'expansion': 'Hola, soy tu Expansor de Oferta. Comparte tu Avatar, tu ecosistema de marca y tu oferta. Exploraremos alianzas, talleres, empresas o eventos con pasos concretos.',
   'cerebro-mercado': 'Hola, soy tu Cerebro de Mercado de Ruta Cero. Cuéntame tus 2-3 fortalezas finalistas y, si quieres, tu Punto Cero. Vamos a encontrar tu Ángulo de Oportunidad.',
   'contenido-pilares': 'Hola, soy tu Agente de Contenido. Estamos en modo Pilares. ¿Cuáles son los 3-4 temas que validaste en clase y cuál es tu Avatar?',
   'contenido-publicaciones': 'Hola, soy tu Agente de Contenido. Vamos con tu Bio y Publicaciones. ¿Cuál es tu Avatar, tu tono y qué ideas quieres convertir en publicaciones?',
@@ -71,13 +82,29 @@ const fields: Array<{ key: keyof Workbook; label: string; hint: string; max: num
   { key: 'publicaciones', label: 'Publicaciones', hint: 'Guarda aquí tus copies y la bio generada.', max: 12000, group: 'Marca y contenido' },
   { key: 'ofertaLowTicket', label: 'Oferta Low Ticket validada', hint: 'Se guarda desde Constructor de Oferta; no se edita aquí.', max: 5000, group: 'Oferta y plan 90 días' },
   { key: 'ofertaSiguienteNivel', label: 'Oferta de Siguiente Nivel validada', hint: 'Se guarda desde Constructor de Oferta; no se edita aquí.', max: 3500, group: 'Oferta y plan 90 días' },
-  { key: 'sistemaContenido90', label: 'Sistema de contenido de 90 días', hint: 'Frecuencia, temas y formatos sostenibles.', max: 14000, group: 'Oferta y plan 90 días' }
+  { key: 'sistemaContenido90', label: 'Sistema de contenido de 90 días', hint: 'Frecuencia, temas y formatos sostenibles.', max: 14000, group: 'Oferta y plan 90 días' },
+  { key: 'guionClase', label: 'Guion de mi clase', hint: 'Gancho, método, prueba y cierre.', max: 16000, group: 'Clase y lanzamiento' },
+  { key: 'lanzamientoSemilla', label: 'Lanzamiento semilla', hint: 'Captación y guiones de los audios.', max: 18000, group: 'Clase y lanzamiento' },
+  { key: 'practicaObjeciones', label: 'Práctica de objeciones', hint: 'Aprendizajes y respuestas para seguir practicando.', max: 10000, group: 'Venta y expansión' },
+  { key: 'sistemaTestimonios', label: 'Testimonios y prueba social', hint: 'Preguntas y proceso para recoger y usar testimonios reales.', max: 12000, group: 'Venta y expansión' },
+  { key: 'ecosistemaMarca', label: 'Ecosistema de marca', hint: 'Canales, relaciones y recursos para expandir tu oferta.', max: 5000, group: 'Venta y expansión' },
+  { key: 'planExpansion', label: 'Plan de expansión', hint: 'Primeros pasos para alianzas, eventos, empresas o talleres.', max: 14000, group: 'Venta y expansión' }
 ];
 
 const outputFieldByMode: Record<ContentMode, keyof Workbook> = {
   pilares: 'ideasContenido',
   publicaciones: 'publicaciones',
   sistema90: 'sistemaContenido90'
+};
+
+const outputFieldByAgent: Record<Exclude<AgentId, 'contenido'>, keyof Workbook> = {
+  'cerebro-mercado': 'anguloOportunidad',
+  oferta: 'ofertaLowTicket',
+  clase: 'guionClase',
+  semilla: 'lanzamientoSemilla',
+  objeciones: 'practicaObjeciones',
+  testimonios: 'sistemaTestimonios',
+  expansion: 'planExpansion',
 };
 
 async function api(path: string, options: RequestInit = {}) {
@@ -199,7 +226,7 @@ export default function RutaCero() {
       value = extracted.replace(/^["“]|["”]$/g, '').trim();
       field = 'anguloOportunidad';
     } else {
-      field = outputFieldByMode[contentMode];
+      field = agentId === 'contenido' ? outputFieldByMode[contentMode] : outputFieldByAgent[agentId];
     }
     const limit = fields.find(item => item.key === field)!.max;
     if (value.length > limit) {
@@ -254,7 +281,7 @@ export default function RutaCero() {
         <p className="text-slate-400 mt-2 text-sm">Tus asistentes, conversaciones y ejercicios en un solo lugar.</p>
       </div>
       <span className="border border-amber-500/30 bg-amber-500/10 text-amber-400 rounded-full text-xs font-bold px-4 py-2">
-        MVP · 3 asistentes
+        8 asistentes disponibles
       </span>
     </div>
 
@@ -288,21 +315,20 @@ export default function RutaCero() {
           {agents.map(agent => <button
             key={agent.id}
             type="button"
-            disabled={!agent.available || busy || saving}
-            onClick={() => chooseAgent(agent.id as AgentId)}
-            aria-pressed={agent.available && agentId === agent.id}
+            disabled={busy || saving}
+            onClick={() => chooseAgent(agent.id)}
+            aria-pressed={agentId === agent.id}
             className={'rounded-xl border p-4 text-left transition-colors ' +
-              (!agent.available ? 'bg-slate-900/70 border-slate-800 opacity-55 cursor-not-allowed' :
-                agentId === agent.id ? 'bg-amber-500/10 border-amber-500/60' : 'bg-slate-900/70 border-slate-700 hover:border-amber-500/50')}
+              (agentId === agent.id ? 'bg-amber-500/10 border-amber-500/60' : 'bg-slate-900/70 border-slate-700 hover:border-amber-500/50')}
           >
             <div className="flex justify-between items-center mb-2">
               <span className="text-[10px] tracking-widest uppercase text-amber-400 font-bold">{agent.week}</span>
-              {agent.available ? <Sparkles size={15} className="text-amber-400"/> : <LockKeyhole size={14} className="text-slate-500"/>}
+              <Sparkles size={15} className="text-amber-400"/>
             </div>
             <h3 className="text-sm font-bold">{agent.name}</h3>
             <p className="text-xs text-slate-400 leading-relaxed mt-1">{agent.detail}</p>
-            <span className={'inline-flex gap-1 items-center text-[10px] mt-3 ' + (agent.available ? 'text-emerald-400' : 'text-slate-500')}>
-              {agent.available ? 'Disponible' : 'Próximamente'}{agent.available && agentId === agent.id && <ChevronRight size={12}/>}
+            <span className="inline-flex gap-1 items-center text-[10px] mt-3 text-emerald-400">
+              Disponible{agentId === agent.id && <ChevronRight size={12}/>}
             </span>
           </button>)}
         </aside>
@@ -350,8 +376,8 @@ export default function RutaCero() {
                 <div className={'max-w-[92%] md:max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed break-words ' +
                   (m.role === 'user' ? 'bg-amber-500 text-slate-950 rounded-tr-sm' : 'bg-slate-800 text-slate-200 rounded-tl-sm')}>
                   <ReactMarkdown>{m.content}</ReactMarkdown>
-                  {m.role === 'assistant' && (agentId === 'contenido' ? m.content.length > 120 :
-                    m.content.toLowerCase().includes('podría diferenciarme ayudando a')) &&
+                  {m.role === 'assistant' && agentId !== 'oferta' && (agentId === 'cerebro-mercado' ?
+                    m.content.toLowerCase().includes('podría diferenciarme ayudando a') : m.content.length > 120) &&
                     <button type="button" disabled={saving || busy} onClick={() => void saveFromReply(m.content)}
                       className="mt-3 flex items-center gap-2 text-amber-400 hover:text-amber-300 font-bold text-xs disabled:opacity-50">
                       <BookOpen size={14}/> Guardar este resultado en mi Workbook
@@ -368,7 +394,7 @@ export default function RutaCero() {
             <form onSubmit={e => { e.preventDefault(); void send(); }} className="p-3 md:p-5 border-t border-slate-700 flex items-end gap-3">
               <textarea rows={2} value={draft} maxLength={2400} onChange={e => setDraft(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
-                placeholder={agentId === 'contenido' ? 'Escribe tu ejercicio o una pregunta…' : 'Escribe tus fortalezas o una pregunta…'}
+                placeholder="Escribe tu ejercicio o una pregunta…"
                 className="flex-1 min-w-0 resize-none rounded-xl bg-slate-800 border border-slate-700 p-3 outline-none focus:border-amber-500 text-sm"/>
               <button type="submit" disabled={!draft.trim() || busy || loading} aria-label="Enviar mensaje"
                 className="bg-amber-500 text-black rounded-xl p-3 disabled:opacity-40"><ArrowUp size={20}/></button>

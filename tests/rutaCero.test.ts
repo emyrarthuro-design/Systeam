@@ -317,10 +317,37 @@ test('Ruta Cero API protege acceso, Workbook, chat y activación por cuenta', as
     assert.match(state.payload.workbook.publicaciones, /BIO/);
     assert.equal(state.payload.workbook.fortalezas, 'Comunicación, orden y estrategia');
   });
-  await t.test('rechaza modo no reconocido, modo ausente y otro agente no implementado', async () => {
+  await t.test('rechaza modos e identificadores desconocidos', async () => {
     assert.equal((await call('chat', 'alpha', { agentId: 'contenido', message: 'Hola' })).status, 400);
     assert.equal((await call('state?agentId=contenido&mode=cualquiera', 'alpha')).status, 400);
-    assert.equal((await call('chat', 'alpha', { agentId: 'expansion', message: 'Hola' })).status, 400);
+    assert.equal((await call('chat', 'alpha', { agentId: 'desconocido', message: 'Hola' })).status, 400);
+  });
+  await t.test('los cinco asistentes adicionales responden, guardan su entrega y mantienen conversaciones privadas separadas', async () => {
+    const additional = [
+      ['clase', 'guionClase', 'Diseñador de Clase'],
+      ['semilla', 'lanzamientoSemilla', 'Lanzamiento Semilla'],
+      ['objeciones', 'practicaObjeciones', 'Práctica de Objeciones'],
+      ['testimonios', 'sistemaTestimonios', 'Testimonios y Prueba Social'],
+      ['expansion', 'planExpansion', 'Expansor de Oferta']
+    ];
+    for (const [id, field, name] of additional) {
+      assert.equal((await call('chat', 'beta', { agentId: id, message: 'Hola' })).status, 403);
+      const reply = await call('chat', 'alpha', { agentId: id, message: 'Trabajemos ' + id });
+      assert.equal(reply.status, 200);
+      assert.equal(reply.payload.messages.length, 2);
+      const config = aiCalls.at(-1) as any;
+      assert.ok(config.config.systemInstruction.includes(name));
+      const state = await call('state?agentId=' + id, 'alpha');
+      assert.equal(state.status, 200);
+      assert.equal(state.payload.messages[0].content, 'Trabajemos ' + id);
+      assert.deepEqual((await call('state?agentId=' + id, 'admin')).payload.messages, []);
+      const saved = await call('workbook', 'alpha', { fields: { [field]: 'Resultado de ' + id } });
+      assert.equal(saved.status, 200);
+      assert.equal(saved.payload.workbook[field], 'Resultado de ' + id);
+    }
+    const next = await call('chat', 'alpha', { agentId: 'clase', message: 'Ajustemos el gancho.' });
+    assert.equal(next.payload.messages.length, 4);
+    assert.equal((await call('state?agentId=semilla', 'alpha')).payload.messages.length, 2);
   });
   const lowOffer = {
     name: 'Finanzas sin caos',
@@ -424,7 +451,7 @@ test('Ruta Cero API protege acceso, Workbook, chat y activación por cuenta', as
     assert.match(lastAI.config.systemInstruction, /entre USD \$7 y \$27/);
     assert.match(lastAI.contents[0].parts[0].text, /freelancers/i);
   });
-  await t.test('no permite usar agentes todavía bloqueados', async () => {
+  await t.test('rechaza identificadores de asistente inexistentes', async () => {
     const x = await call('chat', 'alpha', { agentId: 'constructor-oferta', message: 'Ayúdame' });
     assert.equal(x.status, 400);
   });
